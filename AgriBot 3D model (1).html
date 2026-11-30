@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AgriBot 3D model</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+:root{--bg:#EAF2E6;--fg:#12301F;--card:rgba(255,255,255,.82);--line:rgba(18,48,31,.22);--accent:#2E7D32;--amber:#F2A33A;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0E2418;--fg:#EAF2E6;--card:rgba(18,48,31,.85);--line:rgba(234,242,230,.25);color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0E2418;--fg:#EAF2E6;--card:rgba(18,48,31,.85);--line:rgba(234,242,230,.25);color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:16px/1.4 'Space Grotesk',system-ui,sans-serif;overflow:hidden}
+#app{display:flex;flex-direction:column;height:100%}
+header{padding:14px 18px 4px}
+h1{margin:0;font:700 28px/1.1 'Space Grotesk',system-ui,sans-serif}
+header p{margin:4px 0 0;font-size:14px;opacity:.8;max-width:60ch}
+#stage{position:relative;flex:1;min-height:0}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.lab{position:absolute;transform:translate(-50%,-120%);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:3px 8px;font-size:12px;white-space:nowrap}
+#status{position:absolute;left:14px;top:8px;font-size:14px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:5px 10px}
+#dpad{position:absolute;right:14px;bottom:14px;display:none;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,48px);gap:6px}
+#dpad.on{display:grid}
+#dpad button{border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:10px;font-size:20px;touch-action:none}
+#dpad .f{grid-column:2;grid-row:1}#dpad .l{grid-column:1;grid-row:2}#dpad .b{grid-column:2;grid-row:2}#dpad .r{grid-column:3;grid-row:2}
+nav{display:flex;flex-wrap:wrap;gap:8px;padding:10px 14px 14px}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--fg);padding:9px 14px;border-radius:999px;font:500 14px 'Space Grotesk',system-ui,sans-serif;cursor:pointer}
+.btn:focus-visible,#dpad button:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+.btn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+</style></head><body>
+<div id="app">
+<header><h1>AgriBot</h1><p>Concept model of the AgriLens soil-scanning rover. Drag to rotate, pinch or scroll to zoom.</p></header>
+<div id="stage"><div id="labels"></div><div id="status">Drag to explore the rover</div>
+<div id="dpad"><button class="f" aria-label="Forward">▲</button><button class="l" aria-label="Turn left">◀</button><button class="b" aria-label="Reverse">▼</button><button class="r" aria-label="Turn right">▶</button></div></div>
+<nav>
+<button class="btn" id="bTurn" aria-pressed="true">Turntable</button>
+<button class="btn" id="bLab" aria-pressed="false">Show parts</button>
+<button class="btn" id="bProbe" aria-pressed="false">Lower soil probe</button>
+<button class="btn" id="bMan" aria-pressed="false">Manual mode</button>
+<button class="btn" id="bAuto" aria-pressed="false">Autonomous mode</button>
+</nav></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+const stage=document.getElementById('stage'),statusEl=document.getElementById('status'),labelsEl=document.getElementById('labels');
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));renderer.shadowMap.enabled=true;stage.insertBefore(renderer.domElement,labelsEl);
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(40,1,0.1,100);
+function applyTheme(){const bg=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()||'#EAF2E6';scene.background=new THREE.Color(bg);scene.fog=new THREE.Fog(bg,16,38);}
+applyTheme();try{window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);}catch(e){}
+scene.add(new THREE.HemisphereLight(0xffffff,0x6b4a2f,0.85));
+const sun=new THREE.DirectionalLight(0xffffff,0.95);sun.position.set(5,9,4);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);
+Object.assign(sun.shadow.camera,{left:-9,right:9,top:9,bottom:-9,near:1,far:30});scene.add(sun);
+const mat=(c,r=0.6,m=0.1)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m});
+function box(w,h,d,c,x,y,z,p){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),typeof c==='number'?mat(c):c);m.position.set(x,y,z);m.castShadow=true;(p||rover).add(m);return m;}
+function cyl(r,h,c,x,y,z,rx,rz,p){const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,20),mat(c));m.position.set(x,y,z);m.rotation.x=rx||0;m.rotation.z=rz||0;m.castShadow=true;(p||rover).add(m);return m;}
+// ground and crop rows
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(60,60),mat(0x6b4a2f,1,0));ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;scene.add(ground);
+const rows=[-3.6,-2.9,-2.2,-1.5,1.5,2.2,2.9,3.6],pl=[];
+rows.forEach(z=>{const f=new THREE.Mesh(new THREE.BoxGeometry(30,0.02,0.45),mat(0x4e331f,1,0));f.position.set(0,0.01,z);scene.add(f);for(let x=-14;x<=14;x+=0.55)pl.push([x+(Math.random()-.5)*.1,z]);});
+const plants=new THREE.InstancedMesh(new THREE.ConeGeometry(0.13,0.34,6),mat(0x4f9d3a,0.9,0),pl.length),d=new THREE.Object3D();
+pl.forEach((p,i)=>{d.position.set(p[0],0.17,p[1]);d.scale.setScalar(0.8+Math.random()*0.5);d.updateMatrix();plants.setMatrixAt(i,d.matrix);});scene.add(plants);
+// rover
+const rover=new THREE.Group();scene.add(rover);
+const DARK=0x2b2f33,AMB=0xF2A33A;
+box(1.7,0.08,0.9,0x3a3f44,0,0.42,0);box(1.5,0.4,0.85,DARK,0,0.64,0);box(1.52,0.05,0.87,AMB,0,0.5,0);
+box(0.1,0.12,0.98,AMB,0.86,0.5,0);box(0.1,0.12,0.98,0x3a3f44,-0.86,0.5,0);
+const wheels=[];function makeWheel(){const g=new THREE.Group();const t=cyl(0.38,0.3,0x1b1b1b,0,0,0,Math.PI/2,0,g);
+for(let i=0;i<14;i++){const a=i/14*Math.PI*2,b=new THREE.Mesh(new THREE.BoxGeometry(0.1,0.09,0.32),mat(0x111111));b.position.set(Math.cos(a)*0.4,Math.sin(a)*0.4,0);b.rotation.z=a;g.add(b);}
+cyl(0.17,0.34,AMB,0,0,0,Math.PI/2,0,g);return g;}
+[[0.6,-0.72],[0.6,0.72],[-0.6,-0.72],[-0.6,0.72]].forEach(p=>{const w=makeWheel();w.position.set(p[0],0.38,p[1]);rover.add(w);wheels.push(w);});
+cyl(0.05,1.5,0x555b61,0.6,0.38,0,Math.PI/2);cyl(0.05,1.5,0x555b61,-0.6,0.38,0,Math.PI/2);
+// roll frame and solar panel
+[[0.62,0.36],[0.62,-0.36],[-0.62,0.36],[-0.62,-0.36]].forEach(p=>cyl(0.03,0.62,0x9aa3ab,p[0],1.15,p[1]));
+const cv=document.createElement('canvas');cv.width=cv.height=256;const g2=cv.getContext('2d');g2.fillStyle='#1b2f6b';g2.fillRect(0,0,256,256);g2.strokeStyle='#8fa8e8';g2.lineWidth=2;
+for(let i=0;i<=8;i++){g2.beginPath();g2.moveTo(i*32,0);g2.lineTo(i*32,256);g2.stroke();g2.beginPath();g2.moveTo(0,i*32);g2.lineTo(256,i*32);g2.stroke();}
+const side=mat(0x222831);box(1.6,0.05,1.0,0x222831,0,1.47,0).material=[side,side,new THREE.MeshStandardMaterial({map:new THREE.CanvasTexture(cv),roughness:0.3,metalness:0.3}),side,side,side];
+// GPS antenna
+cyl(0.02,0.5,0x222222,-0.55,1.75,0.2);const ball=new THREE.Mesh(new THREE.SphereGeometry(0.05,12,12),mat(0x2A9D8F));ball.position.set(-0.55,2.02,0.2);rover.add(ball);cyl(0.11,0.05,0xdddddd,-0.3,1.52,-0.3);
+// processor with fins
+box(0.5,0.07,0.34,0x1f6b3a,0.05,0.88,0);for(let i=0;i<7;i++)box(0.03,0.08,0.3,0x111111,-0.15+i*0.07,0.95,0);
+// camera and obstacle sensors
+box(0.12,0.12,0.26,0x111111,0.8,0.9,0);cyl(0.04,0.06,0x2A9D8F,0.87,0.9,0.07,0,Math.PI/2);cyl(0.04,0.06,0x2A9D8F,0.87,0.9,-0.07,0,Math.PI/2);
+[0.28,-0.28].forEach(z=>{cyl(0.06,0.06,0x333333,0.78,0.6,z,0,Math.PI/2);});
+// soil probe
+cyl(0.04,0.8,0x777777,-0.9,0.9,0);const probe=new THREE.Group();probe.position.set(-0.9,0.95,0);rover.add(probe);
+cyl(0.025,1.0,0xb8bec4,0,0,0,0,0,probe);box(0.07,0.2,0.03,0x2a7bd4,0,-0.4,0.03,probe);
+// stand-alone soil sensor station
+const stn=new THREE.Group();stn.position.set(2.4,0,1.0);scene.add(stn);cyl(0.02,0.5,0x888888,0,0.25,0,0,0,stn);box(0.16,0.16,0.12,0xe8e8e8,0,0.55,0,stn);box(0.05,0.12,0.03,0x2a7bd4,0.04,0.06,0,stn);
+// part labels
+const parts=[['GPS antenna',[-0.55,2.1,0.2]],['Solar panel',[0.5,1.55,0.3]],['Camera module',[0.8,1.0,0]],['Onboard processor',[0.05,1.05,0]],['Obstacle sensors',[0.8,0.55,0.28]],['Soil probe',[-0.9,0.3,0]],['Soil sensor station',[2.4,0.7,1.0]]];
+const labs=parts.map(p=>{const e=document.createElement('div');e.className='lab';e.textContent=p[0];e.style.display='none';labelsEl.appendChild(e);return{e,v:new THREE.Vector3(...p[1]),w:p[0]==='Soil sensor station'};});
+// state
+let turntable=true,showLabels=false,probeWant=0,probeLvl=0,mode='idle',held={f:0,b:0,l:0,r:0},spin=0;
+const markers={},cols=[0x4caf50,0x4caf50,0xF2A33A,0x4caf50,0xC8553D],xs=[-4,-2,0,2,4];
+const A={dir:1,idx:0,st:'drive',t:0};
+function setStatus(t){statusEl.textContent=t;}
+function pressed(b,on){b.setAttribute('aria-pressed',on?'true':'false');}
+const $=id=>document.getElementById(id);
+$('bTurn').onclick=function(){turntable=!turntable;pressed(this,turntable);};
+$('bLab').onclick=function(){showLabels=!showLabels;pressed(this,showLabels);this.textContent=showLabels?'Hide parts':'Show parts';labs.forEach(l=>l.e.style.display=showLabels?'block':'none');};
+$('bProbe').onclick=function(){if(mode==='auto')return;probeWant=probeWant?0:1;pressed(this,!!probeWant);this.textContent=probeWant?'Raise soil probe':'Lower soil probe';};
+function setMode(m){mode=m;pressed($('bMan'),m==='manual');pressed($('bAuto'),m==='auto');$('dpad').classList.toggle('on',m==='manual');
+ if(m==='auto'){turntable=false;pressed($('bTurn'),false);A.idx=0;A.st='drive';probeWant=0;setStatus('Autonomous: following the scan route');}
+ else if(m==='manual')setStatus('Manual: use the arrows or keyboard');else setStatus('Drag to explore the rover');}
+$('bMan').onclick=()=>setMode(mode==='manual'?'idle':'manual');$('bAuto').onclick=()=>setMode(mode==='auto'?'idle':'auto');
+document.querySelectorAll('#dpad button').forEach(b=>{const k=b.className;['pointerdown'].forEach(ev=>b.addEventListener(ev,e=>{held[k]=1;e.preventDefault();}));['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>{held[k]=0;}));});
+const keyMap={ArrowUp:'f',ArrowDown:'b',ArrowLeft:'l',ArrowRight:'r'};
+addEventListener('keydown',e=>{if(mode==='manual'&&keyMap[e.key]){held[keyMap[e.key]]=1;e.preventDefault();}});addEventListener('keyup',e=>{if(keyMap[e.key])held[keyMap[e.key]]=0;});
+function drop(x,i){let m=markers[x];if(!m){m=new THREE.Mesh(new THREE.CylinderGeometry(0.2,0.2,0.03,20),mat(cols[i]));m.position.set(x,0.03,0.0);scene.add(m);markers[x]=m;}
+ else m.material.color.setHex(cols[(i+Math.floor(Math.random()*3))%cols.length]);}
+// camera orbit
+let th=0.9,ph=1.12,rad=7.5;const tgt=new THREE.Vector3(0,0.8,0),pts=new Map();
+const cvs=renderer.domElement;
+cvs.addEventListener('pointerdown',e=>{cvs.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});});
+cvs.addEventListener('pointermove',e=>{const p=pts.get(e.pointerId);if(!p)return;
+ if(pts.size===1){th-=(e.clientX-p.x)*0.008;ph=Math.min(1.45,Math.max(0.15,ph-(e.clientY-p.y)*0.006));p.x=e.clientX;p.y=e.clientY;}
+ else if(pts.size===2){const o=[...pts.entries()].find(([k])=>k!==e.pointerId)[1];const before=Math.hypot(p.x-o.x,p.y-o.y);p.x=e.clientX;p.y=e.clientY;const after=Math.hypot(p.x-o.x,p.y-o.y);rad=Math.min(14,Math.max(2.5,rad*before/Math.max(after,1)));}});
+['pointerup','pointercancel'].forEach(ev=>cvs.addEventListener(ev,e=>{pts.delete(e.pointerId);}));
+cvs.addEventListener('wheel',e=>{e.preventDefault();rad=Math.min(14,Math.max(2.5,rad*(1+e.deltaY*0.001)));},{passive:false});
+function resize(){const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();}
+new ResizeObserver(resize).observe(stage);resize();
+function move(v,dt){rover.position.x=Math.max(-9,Math.min(9,rover.position.x+Math.cos(rover.rotation.y)*v*dt));rover.position.z=Math.max(-1,Math.min(1,rover.position.z-Math.sin(rover.rotation.y)*v*dt));spin+=v*dt/0.38;}
+function update(dt){
+ if(mode==='manual'){rover.rotation.y+=(held.l-held.r)*1.6*dt;const v=(held.f-held.b)*2;if(v)move(v,dt);}
+ else if(mode==='auto'){const pts2=A.dir>0?xs:xs.slice().reverse();
+  if(A.st==='drive'){const end=A.idx>=pts2.length,goal=end?A.dir*7:pts2[A.idx];move(1.4*A.dir,dt);
+   if((A.dir>0&&rover.position.x>=goal)||(A.dir<0&&rover.position.x<=goal)){if(end){A.st='turn';setStatus('Autonomous: turning at the end of the row');}else{A.st='sample';A.t=0;probeWant=1;setStatus('Autonomous: sampling soil at point '+(A.idx+1)+' of '+xs.length);}}}
+  else if(A.st==='sample'){A.t+=dt;if(A.t>1.6&&probeWant){probeWant=0;drop(pts2[A.idx],xs.indexOf(pts2[A.idx]));}if(A.t>2.4){A.idx++;A.st='drive';setStatus('Autonomous: following the scan route');}}
+  else if(A.st==='turn'){const tgtA=A.dir>0?Math.PI:0,diff=Math.atan2(Math.sin(tgtA-rover.rotation.y),Math.cos(tgtA-rover.rotation.y));rover.rotation.y+=Math.sign(diff)*Math.min(Math.abs(diff),2*dt);
+   if(Math.abs(diff)<0.03){rover.rotation.y=tgtA;A.dir*=-1;A.idx=0;A.st='drive';setStatus('Autonomous: following the scan route');}}}
+ wheels.forEach(w=>w.rotation.z=-spin);
+ probeLvl+=Math.sign(probeWant-probeLvl)*Math.min(Math.abs(probeWant-probeLvl),dt/0.7);probe.position.y=0.95-0.55*probeLvl;
+ if(turntable&&pts.size===0)th+=0.25*dt;
+ tgt.lerp(new THREE.Vector3(rover.position.x,0.8,rover.position.z),0.12);
+ cam.position.set(tgt.x+rad*Math.sin(ph)*Math.cos(th),tgt.y+rad*Math.cos(ph),tgt.z+rad*Math.sin(ph)*Math.sin(th));cam.lookAt(tgt);}
+const tmp=new THREE.Vector3();
+function place(){if(!showLabels)return;const w=stage.clientWidth,h=stage.clientHeight;rover.updateMatrixWorld(true);
+ labs.forEach(l=>{tmp.copy(l.v);if(!l.w)rover.localToWorld(tmp);tmp.project(cam);l.e.style.opacity=tmp.z<1?1:0;l.e.style.left=((tmp.x*0.5+0.5)*w)+'px';l.e.style.top=((-tmp.y*0.5+0.5)*h)+'px';});}
+let last=performance.now();
+function tick(now){const dt=Math.min((now-last)/1000,0.05);last=now;update(dt);renderer.render(scene,cam);place();requestAnimationFrame(tick);}
+requestAnimationFrame(tick);
+})();
+</script></body></html>
